@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Player - High Nine</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <script src="/socket.io/socket.io.js"></script>
+    <style>
+        body { background: #1a1a1a; color: white; text-align: center; font-family: sans-serif; padding: 10px; }
+        .card-container { perspective: 1000px; display: inline-block; margin: 5px; opacity: 0; transform: translateY(50px); transition: 0.5s; }
+        .card-container.deal-anim { opacity: 1; transform: translateY(0); }
+        .card-inner { position: relative; width: 85px; height: 130px; transition: transform 0.6s; transform-style: preserve-3d; cursor: pointer; }
+        .card-inner.flipped { transform: rotateY(180deg); }
+        .card-front, .card-back { position: absolute; width: 100%; height: 100%; backface-visibility: hidden; border-radius: 8px; line-height: 130px; font-weight: bold; font-size: 30px; box-shadow: 0 4px 10px rgba(0,0,0,0.8); }
+        .card-back { background: #c0392b; border: 3px solid white; background-image: repeating-linear-gradient(45deg, #a93226, #a93226 10px, #c0392b 10px, #c0392b 20px); }
+        .card-front { background: white; color: black; transform: rotateY(180deg); }
+        .red-suit { color: #e74c3c; }
+        .bet-box { background: #333; padding: 15px; border-radius: 15px; margin: 10px 0; border: 2px solid #f1c40f; }
+        input { padding: 12px; font-size: 18px; width: 80%; border-radius: 8px; margin-bottom: 10px; text-align: center; color: black; }
+        button { padding: 15px; background: #f1c40f; border: none; border-radius: 8px; font-weight: bold; width: 100%; max-width: 250px; color: black; }
+        #live-total { font-size: 1.1em; color: #f1c40f; margin-top: 5px; height: 1.5em; }
+    </style>
+</head>
+<body>
+    <div id="join-screen">
+        <h1>High Nine</h1>
+        <input type="text" id="name" placeholder="Enter Name">
+        <button onclick="join()">JOIN</button>
+    </div>
+
+    <div id="game-screen" style="display:none;">
+        <h2 id="p-name"></h2>
+        <div id="bet-area" class="bet-box">
+            <h3 style="margin-top:0;">Place New Bet</h3>
+            <input type="number" id="betAmount" placeholder="$ 0">
+            <button onclick="sendBet()">SET BET</button>
+        </div>
+        <div id="cards-container"></div>
+        <div id="live-total"></div>
+        <div id="score-display" style="font-size: 3em; color: #f1c40f; font-weight: bold;"></div>
+        <div id="result-msg" style="font-size: 1.6em; font-weight: bold;"></div>
+        <div id="instruction" style="color:#aaa;">Tap cards to reveal!</div>
+    </div>
+
+    <script>
+        const socket = io();
+        let myHand = [];
+        let myId = localStorage.getItem('highNineId') || 'user_' + Math.random().toString(36).substr(2, 9);
+        localStorage.setItem('highNineId', myId);
+
+        window.onload = () => socket.emit('restoreSession', myId);
+
+        socket.on('sessionRestored', (userData) => {
+            document.getElementById('join-screen').style.display = 'none';
+            document.getElementById('game-screen').style.display = 'block';
+            document.getElementById('p-name').innerText = userData.name;
+            myHand = userData.hand;
+            const container = document.getElementById('cards-container');
+            container.innerHTML = "";
+            myHand.forEach((card, i) => addCard(card, i, true));
+            updateLocalScore();
+        });
+
+        socket.on('kicked', () => {
+            alert("Dealer removed you.");
+            localStorage.removeItem('highNineId');
+            location.reload();
+        });
+
+        function join() {
+            const n = document.getElementById('name').value;
+            if(!n) return;
+            socket.emit('joinGame', { userId: myId, name: n });
+            document.getElementById('join-screen').style.display = 'none';
+            document.getElementById('game-screen').style.display = 'block';
+            document.getElementById('p-name').innerText = n;
+        }
+
+        function sendBet() {
+            const amt = document.getElementById('betAmount').value;
+            if(!amt || amt <= 0) return alert("Please place a bet!");
+            socket.emit('placeBet', { userId: myId, amount: amt });
+            document.getElementById('bet-area').innerHTML = `<h3 style="color:#f1c40f">BET LOCKED: $${amt}</h3>`;
+        }
+
+        socket.on('roundStarted', (data) => {
+            myHand = data.players[myId].hand;
+            document.getElementById('score-display').innerText = data.players[myId].status === 'NATURAL 9! ⭐' ? "NATURAL 9! ⭐" : "";
+            document.getElementById('live-total').innerText = "";
+            document.getElementById('result-msg').innerText = "";
+            document.getElementById('instruction').innerText = "Tap cards to reveal!";
+            document.getElementById('bet-area').innerHTML = `<h3 style="margin-top:0;">Place New Bet</h3><input type="number" id="betAmount" placeholder="$ 0"><button onclick="sendBet()">SET BET</button>`;
+            
+            const container = document.getElementById('cards-container');
+            container.innerHTML = "";
+            myHand.forEach((card, i) => setTimeout(() => addCard(card, i), i * 300));
+        });
+
+        socket.on('receiveCard', (hand) => { myHand = hand; addCard(hand[hand.length-1], hand.length-1); });
+
+        socket.on('syncHand', (hand) => {
+            myHand = hand;
+            const container = document.getElementById('cards-container');
+            container.innerHTML = "";
+            myHand.forEach((card, i) => addCard(card, i, true));
+            updateLocalScore();
+        });
+
+        socket.on('showdown', (data) => {
+            document.querySelectorAll('.card-inner').forEach(c => c.classList.add('flipped'));
+            const me = data.players[myId];
+            document.getElementById('score-display').innerText = "Total: " + me.score;
+            document.getElementById('result-msg').innerText = me.score > data.hostScore ? "🏆 WIN!" : (me.score < data.hostScore ? "❌ LOSE" : "🤝 PUSH");
+            document.getElementById('instruction').innerText = `Dealer: ${data.hostScore}`;
+        });
+
+        function addCard(card, index, isFlipped = false) {
+            const container = document.getElementById('cards-container');
+            const colorClass = (card.suit === '♥' || card.suit === '♦') ? 'red-suit' : '';
+            const wrapper = document.createElement('div');
+            wrapper.className = 'card-container';
+            wrapper.innerHTML = `<div class="card-inner ${isFlipped ? 'flipped' : ''}" onclick="flipAndScore(this)"><div class="card-back"></div><div class="card-front ${colorClass}">${card.val}${card.suit}</div></div>`;
+            container.appendChild(wrapper);
+            setTimeout(() => wrapper.classList.add('deal-anim'), 50);
+        }
+
+        function flipAndScore(el) {
+            el.classList.add('flipped');
+            updateLocalScore();
+        }
+
+        function updateLocalScore() {
+            let total = 0;
+            document.querySelectorAll('.card-inner').forEach((c, i) => {
+                if(c.classList.contains('flipped')) {
+                    let val = myHand[i].val;
+                    total += (['10', 'J', 'Q', 'K'].includes(val)) ? 0 : (val === 'A' ? 1 : parseInt(val));
+                }
+            });
+            document.getElementById('live-total').innerText = "Peek Total: " + (total % 10);
+        }
+    </script>
+</body>
+</html>

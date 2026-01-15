@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>DEALER - High Nine</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <script src="/socket.io/socket.io.js"></script>
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; background: #072b1a; color: white; padding: 15px; }
+        .header { background: #0c4228; padding: 15px; border-radius: 10px; border: 2px solid #f1c40f; margin-bottom: 20px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; }
+        .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 15px; }
+        .player-card { background: #145c33; padding: 15px; border-radius: 12px; border-bottom: 5px solid #f39c12; text-align: center; position: relative; }
+        .no-bet-alert { border: 3px solid #ff4757 !important; animation: shake 0.5s; }
+        @keyframes shake { 0%, 100% {transform: translateX(0);} 25% {transform: translateX(-5px);} 75% {transform: translateX(5px);} }
+        .win { background: #1e8449 !important; border: 2px solid #2ecc71; }
+        .loss { background: #922b21 !important; border: 2px solid #e74c3c; }
+        .push { background: #7d6608 !important; }
+        .card-item { display: inline-block; background: white; color: black; padding: 5px 8px; border-radius: 4px; margin: 2px; font-weight: bold; }
+        .red-suit { color: red; }
+        button { cursor: pointer; border: none; font-weight: bold; border-radius: 5px; padding: 8px; }
+        .btn-hit { background: #3498db; color: white; width: 65%; }
+        .btn-undo { background: #636e72; color: white; width: 30%; }
+        .btn-kick { position: absolute; top: 10px; right: 10px; background: rgba(255,0,0,0.5); color: white; border-radius: 50%; width: 25px; height: 25px; line-height: 10px; }
+        #session-display { font-weight: bold; padding: 10px; border-radius: 5px; background: rgba(0,0,0,0.6); border: 1px solid #f1c40f; margin-top: 5px; }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <div>
+            <h1 id="host-hand-view">Dealer Hand: Ready</h1>
+            <button style="background: #3498db; color: white;" onclick="socket.emit('hostRequestCard')">HIT DEALER</button>
+            <button style="background: #636e72; color: white;" onclick="socket.emit('undoHostHit')">UNDO</button>
+        </div>
+        <div style="text-align:center;">
+            Deck: <span id="count">0</span> | Discard: <span id="discard">0</span>
+            <div id="session-display">Table Profit: $0</div>
+        </div>
+        <div>
+            <button style="background: #f1c40f; padding:15px;" onclick="socket.emit('startRound')">DEAL ROUND</button>
+            <button style="background: #e67e22; color:white; padding:15px;" onclick="socket.emit('revealFinal')">REVEAL ALL</button>
+        </div>
+    </div>
+    <div id="player-grid" class="grid"></div>
+
+    <script>
+        const socket = io();
+
+        socket.on('revealError', (msg) => alert(msg));
+
+        socket.on('updatePlayerList', (data) => {
+            const { players, hostHand, cardsLeft, discarded, revealed, hostScore, sessionNet } = data;
+            document.getElementById('count').innerText = cardsLeft;
+            document.getElementById('discard').innerText = discarded;
+            
+            const netEl = document.getElementById('session-display');
+            netEl.innerHTML = `Total Table Net: $${sessionNet}`;
+            netEl.style.color = sessionNet >= 0 ? "#2ecc71" : "#ff7675";
+
+            const hScore = calculateLocal(hostHand);
+            document.getElementById('host-hand-view').innerHTML = `Dealer Hand (${hScore}): ` + hostHand.map(c => 
+                `<span class="card-item ${c.color === 'red' ? 'red-suit' : ''}">${c.val}${c.suit}</span>`
+            ).join('');
+
+            const grid = document.getElementById('player-grid');
+            grid.innerHTML = "";
+            for (let id in players) {
+                const p = players[id];
+                let statusClass = "";
+                let displayStatus = p.status;
+                let betAlertClass = (p.bet <= 0 && !revealed) ? "no-bet-alert" : "";
+
+                // HIDE NATURAL 9 FROM DEALER
+                if (!revealed && p.status.includes("NATURAL")) {
+                    displayStatus = "Playing";
+                }
+
+                if (revealed) {
+                    if (p.score > hostScore) { statusClass = "win"; displayStatus = "PAY PLAYER"; }
+                    else if (p.score < hostScore) { statusClass = "loss"; displayStatus = "COLLECT BET"; }
+                    else { statusClass = "push"; displayStatus = "PUSH"; }
+                }
+
+                grid.innerHTML += `
+                    <div class="player-card ${statusClass} ${betAlertClass}">
+                        <button class="btn-kick" onclick="socket.emit('removePlayer', '${p.id}')">×</button>
+                        <h3>${p.name}</h3>
+                        <div style="background:${p.bet <= 0 ? '#ff4757' : 'rgba(0,0,0,0.3)'}; margin:5px 0; border-radius: 5px;">BET: $${p.bet}</div>
+                        <p>Score: ${revealed ? p.score : '?'}<br><strong>${displayStatus}</strong></p>
+                        <div style="display:flex; justify-content:space-between;">
+                            <button class="btn-hit" onclick="socket.emit('requestCard', '${p.id}')">HIT</button>
+                            <button class="btn-undo" onclick="socket.emit('undoPlayerHit', '${p.id}')">UNDO</button>
+                        </div>
+                    </div>`;
+            }
+        });
+
+        function calculateLocal(hand) {
+            let t = 0;
+            hand.forEach(c => t += (['10', 'J', 'Q', 'K'].includes(c.val) ? 0 : (c.val === 'A' ? 1 : parseInt(c.val))));
+            return t % 10;
+        }
+    </script>
+</body>
+</html>
